@@ -154,6 +154,8 @@ import { RenderFrame } from "./RenderFrame";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
+import { CanvasCommentTile } from "./ComposerAttachmentTile";
+import { splitCanvasComments } from "../../lib/canvas-comments";
 import { UsageLimitMarker, UsageLimitNotice } from "./UsageLimitNotice";
 import {
 	ACTIVITY_SUMMARY_BUTTON_CLASS,
@@ -1291,7 +1293,9 @@ export function HumanMessage({
 	// its local echo carries until the server's copy arrives are not prose.
 	// Artifact comments sent with the message are drawn as their own line, above it.
 	const carried = parseArtifactCommentMessage(humanVisibleText(splitCloudAttachmentReferences(message.text).text));
-	const visibleMessageText = carried ? carried.message : humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	// Canvas comments the message carried are drawn as tiles, not as their text.
+	const canvasParts = splitCanvasComments(carried ? carried.message : humanVisibleText(splitCloudAttachmentReferences(message.text).text));
+	const visibleMessageText = canvasParts.text;
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
@@ -1310,7 +1314,7 @@ export function HumanMessage({
 			onSelect={onSelectAnnotation}
 		/>
 	) : null;
-	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0 || Boolean(message.cloudAttachments?.length);
+	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0 || Boolean(message.cloudAttachments?.length) || canvasParts.comments.length > 0;
 	// The skills and files it sent as chips, drawn as colored text, and the people it named.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, message.mentions);
 	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
@@ -1382,6 +1386,13 @@ export function HumanMessage({
 								className="contents"
 							/>
 							<CloudMessageAttachments attachments={message.cloudAttachments} className="contents" />
+							{canvasParts.comments.length > 0 ? (
+								<ul className="contents" aria-label="Canvas comments">
+									{canvasParts.comments.map((comment) => (
+										<CanvasCommentTile key={comment.id} text={comment.text} frame={comment.frame} target={comment.target} />
+									))}
+								</ul>
+							) : null}
 						</AttachmentStrip>
 					) : null}
 					{message.fromAside ? (

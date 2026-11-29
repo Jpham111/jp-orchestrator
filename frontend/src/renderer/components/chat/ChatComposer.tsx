@@ -136,7 +136,10 @@ import {
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
-import { ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
+import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
+import { useQueryClient } from "@tanstack/react-query";
+import { canvasCommentTile, formatCanvasComments } from "../../lib/canvas-comments";
+import { markCanvasCommentsSent, resolveCanvasComments, sessionCanvasQueryKey, useCanvasForComposer, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
@@ -592,6 +595,20 @@ export const ChatComposer = memo(function ChatComposer({
 		[draftSessionId, draftSessionIncarnation],
 	);
 	const draftScopeKey = draftScope ? chatDraftScopeKey(draftScope) : undefined;
+	// Comments pinned on the design canvas wait here as tiles until a message
+	// takes them to the agent. Only a local session's own composer offers them.
+	const queryClient = useQueryClient();
+	const canvasSessionId = assetSessionId ?? draftSessionId;
+	const canvasQuery = useCanvasForComposer(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const pendingCanvasComments = useMemo(
+		() => (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent),
+		[canvasQuery.data],
+	);
+	const canvasFrames = canvasQuery.data?.frames ?? [];
+	const setCanvas = useCallback((update: (canvas: SessionCanvas) => SessionCanvas) => {
+		if (!canvasSessionId) return;
+		queryClient.setQueryData<SessionCanvas>(sessionCanvasQueryKey(canvasSessionId), (current) => (current ? update(current) : current));
+	}, [canvasSessionId, queryClient]);
 	const attachmentScopeKey = queuedDraftScope
 		? chatQueuedAttachmentScopeKey(queuedDraftScope, draftSeed?.id ?? "undefined")
 		: draftScopeKey;
@@ -1076,7 +1093,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const composerImages: ComposerImage[] = stripAttachments.flatMap(({ file, path, preview }) =>
 		path && IMAGE_ATTACHMENT_PATH.test(path) ? [{ path, name: file.name, src: preview }] : []);
 	const controlsDisabled = Boolean(disabled || submitting);
-	const hasDraft = hasText || staged || contextReferences.length > 0;
+	const hasDraft = hasText || staged || contextReferences.length > 0 || pendingCanvasComments.length > 0;
 	useEffect(() => {
 		onDraftEmptyChange?.(!hasDraft);
 	}, [hasDraft, onDraftEmptyChange]);
@@ -2094,6 +2111,12 @@ export const ChatComposer = memo(function ChatComposer({
 				recordSentComposerTokens(boundarySessionId ? sessionTokenScope(boundarySessionId) : messageTokenScope(body), tokens);
 			}
 		}
+		// Canvas comments waiting as tiles go after what was typed. A retry
+		// already carries the ones it was first sent with.
+		const sentCanvasComments = !recoveringDelivery && !savingQueuedEdit ? pendingCanvasComments : [];
+		if (sentCanvasComments.length > 0) {
+			body = [body, formatCanvasComments(sentCanvasComments, canvasFrames)].filter(Boolean).join("\n\n");
+		}
 		const hasAttachments = settledAttachments.length > 0 || visibleRetainedAttachments.length > 0;
 		// Files this chat cannot take stay with their reason (attachmentError);
 		// nothing new goes until they are removed. A send already under way
@@ -2115,6 +2138,15 @@ export const ChatComposer = memo(function ChatComposer({
 				holdOwnDraft(forceSteer);
 			}
 			return;
+		}
+		if (sentCanvasComments.length > 0 && canvasSessionId) {
+			// Their tiles go at once; the daemon keeps the record for other windows and reloads.
+			const ids = sentCanvasComments.map((comment) => comment.id);
+			setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.map((comment) => (ids.includes(comment.id) ? { ...comment, sent: true } : comment)) }));
+			void markCanvasCommentsSent(canvasSessionId, ids).then(
+				(canvas) => queryClient.setQueryData(sessionCanvasQueryKey(canvasSessionId), canvas),
+				() => undefined,
+			);
 		}
 		// A draft left open past the lease expiry can hold a chip whose file was
 		// already reclaimed (by a later stage or the startup pass). Renew right
@@ -2875,11 +2907,11 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 || pendingCanvasComments.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
 						className="-mr-1 -mt-1 max-w-none pr-2.5 pt-2.5"
-						itemCount={stripAttachments.length + pendingAttachments.length}
+						itemCount={stripAttachments.length + pendingAttachments.length + pendingCanvasComments.length}
 						data-testid="composer-attachments-and-annotations"
 					>
 						{contextChip}
@@ -2929,6 +2961,32 @@ export const ChatComposer = memo(function ChatComposer({
 										}}
 									/>
 								))}
+							</ul>
+						) : null}
+						{pendingCanvasComments.length > 0 ? (
+							<ul className="contents" aria-label="Canvas comments">
+								{pendingCanvasComments.map((comment) => {
+									const tile = canvasCommentTile(comment, canvasFrames);
+									return (
+										<CanvasCommentTile
+											key={comment.id}
+											text={tile.text}
+											frame={tile.frame}
+											target={tile.target}
+											removeLabel={`Remove comment “${tile.text}”`}
+											onRemove={() => {
+												if (!canvasSessionId) return;
+												// Removing it here deletes the comment from the canvas too.
+												setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.filter((item) => item.id !== comment.id) }));
+												void resolveCanvasComments(canvasSessionId, [comment.id]).then(
+													(canvas) => queryClient.setQueryData(sessionCanvasQueryKey(canvasSessionId), canvas),
+													() => void queryClient.invalidateQueries({ queryKey: sessionCanvasQueryKey(canvasSessionId) }),
+												);
+												editor.current?.focus();
+											}}
+										/>
+									);
+								})}
 							</ul>
 						) : null}
 						{contextReferences.length > 0 ? (
