@@ -45,6 +45,7 @@ func TestMemcodeRegisteredProjectNativeTerminalImportAndRefresh(t *testing.T) {
 	st := &importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: project}}}
 	svc := New(st, "", chatSupported)
 	svc.roots = map[domain.AgentHarness]string{}
+	svc.now = func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }
 	preview, err := svc.Scan(context.Background())
 	if err != nil || len(preview.Candidates) != 1 || preview.Candidates[0].Harness != domain.HarnessMemcode || preview.Candidates[0].ProjectID != "repo" {
 		t.Fatalf("registered native scan = %+v, %v", preview, err)
@@ -86,6 +87,7 @@ func TestMemcodeImportRejectsSameSizeSourceChangeAfterSelection(t *testing.T) {
 	st := &importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: project}}}
 	svc := New(st, "", chatSupported)
 	svc.roots = map[domain.AgentHarness]string{}
+	svc.now = func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }
 	preview, err := svc.Scan(context.Background())
 	if err != nil || len(preview.Candidates) != 1 {
 		t.Fatalf("scan = %+v, %v", preview, err)
@@ -126,6 +128,7 @@ func TestMemcodeDiscoveryRefusesUndecodableHiddenBlocks(t *testing.T) {
 		st := &importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: project}}}
 		svc := New(st, "", chatSupported)
 		svc.roots = map[domain.AgentHarness]string{}
+		svc.now = func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }
 		preview, err := svc.Scan(context.Background())
 		if err != nil || len(preview.Candidates) != 0 {
 			t.Fatal("scan offered a native-incompatible conversation", preview, err)
@@ -184,6 +187,7 @@ func TestMemcodeRescanSkipsOldAndUnchangedHistories(t *testing.T) {
 	svc := New(st, "", chatSupported)
 	svc.roots = map[domain.AgentHarness]string{}
 	svc.now = func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }
+	svc.now = func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }
 	for range 2 {
 		preview, err := svc.Scan(context.Background())
 		if err != nil || len(preview.Candidates) != 1 {
@@ -206,6 +210,7 @@ func TestImportRefusesUnsupportedCLIVersionOnItsRow(t *testing.T) {
 	st := &importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: project}}}
 	svc := New(st, "", chatSupported)
 	svc.roots = map[domain.AgentHarness]string{}
+	svc.now = func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }
 	svc.now = func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }
 	const message = "memcode: native import requires verified version 1.2.3"
 	var checks []domain.AgentHarness
