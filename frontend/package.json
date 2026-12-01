@@ -1,6 +1,6 @@
 {
-	"name": "agent-orchestrator",
-	"productName": "Orchestrator",
+	"name": "jp-orchestrator",
+	"productName": "Jp - Orchestrator",
 	"version": "0.15.3",
 	"private": true,
 	"description": "Run and manage a fleet of AI coding agents",
